@@ -5,7 +5,7 @@ build walls, ramps and floors, and stay inside the closing ring. Up to 16 player
 with bots filling empty spots. All names, shapes and sounds are made in code.
 
 Plain HTML, CSS and JavaScript on the front, a Cloudflare Worker with two SQLite-backed
-Durable Objects behind it. The 3D library (three.js) loads from the jsDelivr CDN.
+Durable Objects behind it. The 3D library (three.js) loads from the jsD elivr CDN.
 
 ## Put it online (free plan)
 
