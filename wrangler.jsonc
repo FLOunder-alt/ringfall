@@ -3,6 +3,7 @@
   "name": "ringfall",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
+  "workers_dev": true,   // serve the game at its workers.dev address
   "assets": { "directory": "./public" },
   "durable_objects": {
     "bindings": [
