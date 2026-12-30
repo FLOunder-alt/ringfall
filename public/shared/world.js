@@ -1,31 +1,24 @@
-// Shared by the browser and the Worker: map generation, collision, movement, ray casts.
+// Shared by the browser and the Worker: terrain, map generation, collision, movement, ray casts.
 // Both sides build the same map from one seed, so the map is never sent over the network.
+import { randomGun, randomConsumable, ammoPack, WEAPONS } from './items.js';
 
 export const CELL = 4;          // build grid width
 export const LEVEL = 3;         // build grid height
-export const HALF = 200;        // the island spans -HALF..HALF
+export const HALF = 340;        // the island spans -HALF..HALF
 export const RADIUS = 0.45;     // player radius
 export const HEIGHT = 1.9;
 export const EYE = 1.6;
 export const STEP = 0.65;       // ledges this low are walked up
 export const GRAVITY = 24;
 export const RUN = 7.5;
-export const SPRINT = 10;
-export const GLIDE = 17;
-export const MAX_LEVEL = 8;
+export const SPRINT = 10.5;
+export const GLIDE = 19;
+export const DROP_HEIGHT = 120;
+export const MAX_LEVEL = 16;
+export const MAX_GROUND = 30;
 export const BUILD_COST = 10;
 export const MAT_HP = { wood: 90, stone: 160 };
-export const HOUSE_COLORS = [0xe8785a, 0x6fb7d6, 0xf2c14e, 0x8fc97a, 0xc79be0, 0xf29ac0];
-
-export const WEAPONS = [
-  { id: 'hatchet', name: 'Hatchet', dmg: 20, rate: 0.45, range: 3.4 },
-  { id: 'rifle', name: 'Rifle', dmg: 19, rate: 0.17, range: 190, mag: 30, spread: 0.014, pellets: 1, reload: 2.0, ammo: 30 },
-  { id: 'shotgun', name: 'Scatter', dmg: 11, rate: 0.9, range: 32, mag: 5, spread: 0.065, pellets: 8, reload: 2.4, ammo: 10 },
-  { id: 'longshot', name: 'Longshot', dmg: 85, rate: 1.4, range: 300, mag: 3, spread: 0.02, pellets: 1, reload: 2.6, ammo: 6 },
-];
-export const SLOT_MED = 4;
-export const SLOT_POT = 5;
-export const USE_TIME = { med: 3, pot: 2 };
+export const HOUSE_COLORS = [0xe8705a, 0x5fb4d9, 0xf5c04a, 0x86c96f, 0xbd93e0, 0xf08fbc, 0xf0efe6, 0x4f8f8a];
 
 // Direction index -> horizontal unit vector. Matches yaw: 0 looks toward -z.
 export const DIRS = [[0, -1], [-1, 0], [0, 1], [1, 0]];
@@ -43,14 +36,57 @@ export function rng(seed) {
   };
 }
 
+// ---------- the island ----------
+
 export const PLACES = [
-  { name: 'Copper Hollow', x: -110, z: -105 },
-  { name: 'Driftwood Pier', x: 110, z: -115 },
-  { name: 'Mossgate', x: -125, z: 80 },
-  { name: 'Sunny Acres', x: 100, z: 100 },
-  { name: 'Lantern Square', x: 0, z: 0 },
-  { name: 'Frostpine Camp', x: 5, z: -145 },
+  { name: 'Lantern Square', x: 0, z: 0, kind: 'city', r: 52 },
+  { name: 'Frostpine Camp', x: 10, z: -250, kind: 'camp', r: 46 },
+  { name: 'Driftwood Pier', x: 225, z: -215, kind: 'harbor', r: 46 },
+  { name: 'Copper Hollow', x: -215, z: -200, kind: 'works', r: 50 },
+  { name: 'Mossgate', x: -245, z: 25, kind: 'village', r: 48 },
+  { name: 'Sunny Acres', x: 185, z: 150, kind: 'farm', r: 52 },
+  { name: 'Dust Bowl', x: -190, z: 220, kind: 'desert', r: 48 },
+  { name: 'Cactus Junction', x: 30, z: 250, kind: 'desert', r: 44 },
+  { name: 'Neon Docks', x: 255, z: 10, kind: 'works', r: 46 },
+  { name: 'Willow Lake', x: -105, z: -95, kind: 'lake', r: 44 },
+  { name: 'Hilltop Keep', x: 125, z: -90, kind: 'keep', r: 60 },
 ];
+export const LAKE = { x: -105, z: -95, r: 27, depth: 1.3 };
+export const KEEP = { x: 125, z: -90, r: 70, top: 34, h: 12 };
+
+// Smooth hills: [x, z, radius, height]
+export const HILLS = [
+  [-95, -255, 75, 26], [105, -200, 65, 20], [-280, -105, 70, 18], [-130, 95, 80, 22],
+  [95, 65, 55, 12], [-60, 165, 60, 14], [275, -100, 60, 16], [110, 265, 65, 18],
+  [-285, 135, 55, 14], [285, 250, 75, 24], [-285, 290, 60, 16], [60, -125, 42, 8],
+];
+
+export function groundHeight(x, z) {
+  let h = 0;
+  for (const [hx, hz, r, top] of HILLS) {
+    const dx = x - hx, dz = z - hz, d2 = dx * dx + dz * dz;
+    if (d2 < r * r) h = Math.max(h, top * (0.5 + 0.5 * Math.cos((Math.PI * Math.sqrt(d2)) / r)));
+  }
+  // The keep sits on a flat-topped mesa.
+  const kd = Math.hypot(x - KEEP.x, z - KEEP.z);
+  if (kd < KEEP.r) {
+    const t = clamp((KEEP.r - kd) / (KEEP.r - KEEP.top), 0, 1);
+    h = Math.max(h, KEEP.h * t * t * (3 - 2 * t));
+  }
+  const ld = Math.hypot(x - LAKE.x, z - LAKE.z);
+  if (ld < LAKE.r) h -= LAKE.depth * Math.min(1, (LAKE.r - ld) / 9);
+  return h;
+}
+
+export function biomeAt(x, z) {
+  const wobble = Math.sin(x * 0.031) * 18 + Math.cos(z * 0.043) * 14;
+  if (z + wobble < -185) return 'snow';
+  if (z + wobble > 185 && x < 130) return 'desert';
+  if (x + wobble < -160) return 'autumn';
+  return 'grass';
+}
+
+// ---------- pieces and collision ----------
 
 export const pieceKey = (p) => (p.type === 'wall' ? `w:${p.ix}:${p.iz}:${p.l}:${p.r}` : `${p.type[0]}:${p.ix}:${p.iz}:${p.l}`);
 
@@ -78,9 +114,12 @@ export function rampHeight(p, x, z) {
   return p.l * LEVEL + t * LEVEL;
 }
 
+export const TREE_KINDS = ['pine', 'snowpine', 'oak', 'autumn', 'palm', 'cactus'];
+
 export function nodeBox(n) {
-  const r = n.kind === 'tree' ? 0.5 : 1.2;
-  return { x0: n.x - r, x1: n.x + r, y0: 0, y1: n.kind === 'tree' ? 6 : 1.8, z0: n.z - r, z1: n.z + r };
+  const rock = n.kind === 'rock';
+  const r = rock ? 1.2 * n.s : n.v === 'cactus' ? 0.4 : 0.5;
+  return { x0: n.x - r, x1: n.x + r, y0: n.y - 0.5, y1: n.y + (rock ? 1.7 * n.s : 6), z0: n.z - r, z1: n.z + r };
 }
 
 export function rayBox(o, d, b) {
@@ -113,15 +152,39 @@ function rayRamp(o, d, p) {
   return x >= x0 && x <= x0 + CELL && z >= z0 && z <= z0 + CELL ? s : Infinity;
 }
 
+// Distance to the terrain along a ray: march, then refine.
+function rayGround(o, d, max) {
+  const under = (t) => o.y + d.y * t < groundHeight(o.x + d.x * t, o.z + d.z * t);
+  if (under(0)) return 0;
+  let last = 0;
+  for (let t = 2; last < max; t += 2) {
+    const s = Math.min(t, max);
+    if (d.y >= 0 && o.y + d.y * s > MAX_GROUND) return Infinity;
+    if (under(s)) {
+      let a = last, b = s;
+      for (let i = 0; i < 7; i++) {
+        const m = (a + b) / 2;
+        if (under(m)) b = m;
+        else a = m;
+      }
+      return b;
+    }
+    last = s;
+  }
+  return Infinity;
+}
+
 export class World {
   constructor() {
     this.pieces = new Map();   // id -> piece
     this.keys = new Map();     // grid key -> piece
     this.nodes = new Map();    // id -> tree or rock
+    this.items = new Map();    // id -> loot lying on the ground
     this.chests = [];
     this.pads = [];
     this.grid = new Map();     // "cx,cz" -> Set of pieces and nodes
     this.nextId = 1;
+    this.nextItem = 1;
   }
 
   bucket(cx, cz) {
@@ -162,6 +225,13 @@ export class World {
     this.bucket(Math.floor(n.x / CELL), Math.floor(n.z / CELL)).delete(n);
   }
 
+  addItem(it) {
+    if (it.id === undefined) it.id = this.nextItem;
+    this.nextItem = Math.max(this.nextItem, it.id + 1);
+    this.items.set(it.id, it);
+    return it;
+  }
+
   near(x, z) {
     const out = new Set();
     const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
@@ -181,8 +251,15 @@ export class World {
     const lim = HALF / CELL;
     if (Math.abs(p.ix) > lim || Math.abs(p.iz) > lim) return false;
     if (this.keys.has(pieceKey(p))) return false;
-    if (p.l === 0) return true;
-    // Above ground level a piece needs a neighbour to hang from.
+    // Resting on the ground?
+    const x = p.ix * CELL, z = p.iz * CELL, base = p.l * LEVEL;
+    const corners = p.type === 'wall'
+      ? (p.r === 0 ? [[x, z], [x + 2, z], [x + 4, z]] : [[x, z], [x, z + 2], [x, z + 4]])
+      : [[x, z], [x + 4, z], [x, z + 4], [x + 4, z + 4], [x + 2, z + 2]];
+    const heights = corners.map(([a, b]) => groundHeight(a, b));
+    if (base + (p.type === 'floor' ? 0 : LEVEL) < Math.min(...heights) - 0.1) return false; // fully buried
+    if (base <= Math.max(...heights) + 0.3) return true;
+    // Above ground a piece needs a neighbour to hang from.
     for (let i = -1; i <= 1; i++) {
       for (let j = -1; j <= 1; j++) {
         const s = this.grid.get(`${p.ix + i},${p.iz + j}`);
@@ -192,13 +269,11 @@ export class World {
     return false;
   }
 
-  // First thing hit by a ray: the ground, a build piece, a tree or a rock.
+  // First thing hit by a ray: terrain, a build piece, a tree or a rock.
   raycast(o, d, max) {
     let best = { dist: max };
-    if (d.y < -1e-6) {
-      const t = -o.y / d.y;
-      if (t >= 0 && t < best.dist) best = { dist: t, ground: true };
-    }
+    const g = rayGround(o, d, max);
+    if (g < best.dist) best = { dist: g, ground: true };
     const seen = new Set();
     const steps = Math.ceil(max / CELL) + 1;
     for (let i = 0; i <= steps; i++) {
@@ -273,19 +348,20 @@ export function stepBody(world, body, input, dt) {
       if (!hit) body[axis] = clamp(axis === 'x' ? nx : nz, -HALF, HALF);
     }
 
-    if (body.grounded && body.y < 0.3 && world.pads.some((p) => Math.hypot(p.x - body.x, p.z - body.z) < 1.3)) {
-      body.boost = 0.9;
+    const floor = groundHeight(body.x, body.z);
+    if (body.grounded && body.y - floor < 0.3 && world.pads.some((p) => Math.hypot(p.x - body.x, p.z - body.z) < 1.3)) {
+      body.boost = 1.1;
       body.gliding = true;
       body.grounded = false;
     }
     if (body.boost > 0) {
       body.boost -= h;
-      body.vy = 22;
-    } else if (body.gliding) body.vy = input.dive ? -24 : -9.5;
+      body.vy = 24;
+    } else if (body.gliding) body.vy = input.dive ? -28 : -10;
     else body.vy = Math.max(-40, body.vy - GRAVITY * h);
     let ny = body.y + body.vy * h;
 
-    let ground = 0;
+    let ground = floor;
     for (const b of boxes) {
       if (b.y1 <= body.y + STEP && b.y1 > ground && body.x + RADIUS * 0.7 > b.x0 && body.x - RADIUS * 0.7 < b.x1 && body.z + RADIUS * 0.7 > b.z0 && body.z - RADIUS * 0.7 < b.z1) ground = b.y1;
     }
@@ -306,7 +382,7 @@ export function stepBody(world, body, input, dt) {
       }
     }
 
-    const snap = body.grounded && body.vy <= 0 && ny - ground < 0.45; // stick to ramps going down
+    const snap = body.grounded && body.vy <= 0 && ny - ground < 0.45; // stick to slopes going down
     if (body.vy <= 0 && (ny <= ground || snap)) {
       body.y = ground;
       body.vy = 0;
@@ -319,76 +395,188 @@ export function stepBody(world, body, input, dt) {
   }
 }
 
+// ---------- map generation ----------
+
 export function generateWorld(seed) {
   const rand = rng(seed);
   const world = new World();
-  const used = [];   // house footprints, so nothing overlaps
+  const used = [];   // footprints, so nothing overlaps
   const free = (x, z, r) => used.every((u) => x + r < u.x0 || x - r > u.x1 || z + r < u.z0 || z - r > u.z1);
   let chestId = 1;
   const chest = (x, y, z) => world.chests.push({ id: chestId++, x, y, z, open: false });
+  const loot = (x, y, z) => {
+    const roll = rand();
+    if (roll < 0.5) {
+      const gun = randomGun(rand);
+      world.addItem({ x, y, z, ...gun });
+      world.addItem({ x: x + 0.9, y, z: z + 0.3, ...ammoPack(WEAPONS[gun.k].ammo) });
+    } else if (roll < 0.75) world.addItem({ x, y, z, ...randomConsumable(rand) });
+    else world.addItem({ x, y, z, ...ammoPack(['light', 'medium', 'shells', 'heavy'][Math.floor(rand() * 4)]) });
+  };
 
-  function house(cx, cz) {
-    const w = 2 + Math.floor(rand() * 2), d = 2 + Math.floor(rand() * 2);
-    const floors = rand() < 0.4 ? 2 : 1;
-    const box = { x0: cx * CELL - 2, x1: (cx + w) * CELL + 2, z0: cz * CELL - 2, z1: (cz + d) * CELL + 2 };
-    if (used.some((u) => box.x0 < u.x1 && box.x1 > u.x0 && box.z0 < u.z1 && box.z1 > u.z0)) return;
+  // Claim a rectangle of flat (or uniformly raised) ground.
+  function claim(cx, cz, w, d, level, margin = 2) {
+    const box = { x0: cx * CELL - margin, x1: (cx + w) * CELL + margin, z0: cz * CELL - margin, z1: (cz + d) * CELL + margin };
+    if (used.some((u) => box.x0 < u.x1 && box.x1 > u.x0 && box.z0 < u.z1 && box.z1 > u.z0)) return false;
+    for (let i = 0; i <= w; i++) {
+      for (let j = 0; j <= d; j++) {
+        if (Math.abs(groundHeight((cx + i) * CELL, (cz + j) * CELL) - level * LEVEL) > 0.25) return false;
+      }
+    }
     used.push(box);
-    const color = Math.floor(rand() * HOUSE_COLORS.length);
-    const mat = rand() < 0.6 ? 'wood' : 'stone';
-    const add = (type, ix, iz, l, r) => world.addPiece({ type, ix, iz, l, r, mat, house: color });
-    for (let l = 0; l < floors; l++) {
+    return true;
+  }
+
+  // A building made of the same pieces players build with, so it can be broken.
+  function building(cx, cz, { w = 2, d = 2, floors = 1, style = 0, mat = 'wood', color = 0, base = 0, stairs = true, chests = 1, margin = 2, door = 2 }) {
+    if (!claim(cx, cz, w, d, base, margin)) return false;
+    const add = (type, ix, iz, l, r, extra) => world.addPiece({ type, ix, iz, l, r, mat, house: color, style, ...extra });
+    const stairCell = (l) => [0, l % 2];
+    for (let f = 0; f < floors; f++) {
+      const l = base + f;
       const walls = [];
       for (let i = 0; i < w; i++) walls.push([cx + i, cz, 0], [cx + i, cz + d, 0]);
       for (let j = 0; j < d; j++) walls.push([cx, cz + j, 1], [cx + w, cz + j, 1]);
       const doors = new Set();
-      if (l === 0) {
-        doors.add(Math.floor(rand() * w) * 2 + Math.floor(rand() * 2));
-        doors.add(w * 2 + Math.floor(rand() * d) * 2 + Math.floor(rand() * 2));
+      if (f === 0) {
+        const first = Math.floor(rand() * w) * 2 + Math.floor(rand() * 2);
+        doors.add(first);
+        while (doors.size < Math.min(door, walls.length - 2)) doors.add(Math.floor(rand() * walls.length));
       }
       walls.forEach((v, i) => {
         if (!doors.has(i)) add('wall', v[0], v[1], l, v[2]);
       });
-      // Ceiling of this storey; leave a hole where the stairs come up.
-      for (let i = 0; i < w; i++) {
-        for (let j = 0; j < d; j++) {
-          if (l < floors - 1 && i === 0 && j === 0) continue;
-          add('floor', cx + i, cz + j, l + 1, 0);
+      const top = f === floors - 1;
+      if (top || stairs) {
+        const [sx, sz] = stairCell(f);
+        for (let i = 0; i < w; i++) {
+          for (let j = 0; j < d; j++) {
+            if (!top && i === sx && j === sz) continue;
+            add('floor', cx + i, cz + j, l + 1, 0, top ? { roof: true } : undefined);
+          }
         }
+        if (!top) add('ramp', cx + sx, cz + sz, l, 1);
       }
-      if (l < floors - 1) add('ramp', cx, cz, l, 1);
     }
-    chest((cx + w - 0.5) * CELL, 0.05, (cz + d - 0.5) * CELL);
-    if (rand() < 0.45) chest((cx + w - 0.5) * CELL, floors * LEVEL + 0.05, (cz + 0.5) * CELL);
+    const y = base * LEVEL;
+    if (chests > 0) chest((cx + w - 0.5) * CELL, y + 0.05, (cz + d - 0.5) * CELL);
+    if (chests > 1 || rand() < 0.3) chest((cx + w - 0.5) * CELL, y + floors * LEVEL + 0.05, (cz + 0.5) * CELL);
+    if (rand() < 0.6) loot((cx + 0.6) * CELL, y + 0.05, (cz + d - 0.5) * CELL);
+    return true;
   }
+
+  const int = (n) => Math.floor(rand() * n);
+  const color = () => int(HOUSE_COLORS.length);
+  const around = (place, spread, make, count) => {
+    for (let n = 0, tries = 0; n < count && tries < count * 8; tries++) {
+      const cx = Math.floor((place.x + (rand() - 0.5) * spread) / CELL), cz = Math.floor((place.z + (rand() - 0.5) * spread) / CELL);
+      if (make(cx, cz)) n++;
+    }
+  };
 
   for (const place of PLACES) {
     const bx = Math.floor(place.x / CELL), bz = Math.floor(place.z / CELL);
-    for (let i = 0; i < 7; i++) house(bx + Math.floor(rand() * 12) - 6, bz + Math.floor(rand() * 12) - 6);
+    if (place.kind === 'city') {
+      building(bx - 1, bz - 1, { w: 2, d: 2, floors: 5, style: 1, mat: 'stone', color: 0, chests: 2, door: 4 });   // clock tower
+      for (const [ox, oz] of [[-9, -9], [5, -9], [-9, 5], [5, 5]]) building(bx + ox, bz + oz, { w: 3, d: 3, floors: 2 + int(2), style: 1, mat: 'stone', color: color() });
+      around(place, 100, (x, z) => building(x, z, { w: 2 + int(2), d: 2, floors: 1 + int(2), style: int(2), color: color() }), 8);
+    } else if (place.kind === 'camp') {
+      building(bx - 2, bz - 2, { w: 4, d: 3, floors: 2, style: 2, color: 6 });
+      around(place, 88, (x, z) => building(x, z, { w: 2, d: 2, style: 2, color: 6 }), 9);
+    } else if (place.kind === 'harbor') {
+      building(bx + 5, bz - 6, { w: 2, d: 2, floors: 4, style: 1, mat: 'stone', color: 6, chests: 2 });            // lighthouse
+      around(place, 84, (x, z) => building(x, z, { w: 2 + int(2), d: 2, floors: 1 + int(2), style: 0, color: color() }), 9);
+    } else if (place.kind === 'works') {
+      building(bx - 2, bz - 2, { w: 5, d: 4, floors: 2, style: 4, mat: 'stone', color: 7, stairs: false, chests: 2, door: 5 });
+      building(bx + 5, bz + 3, { w: 4, d: 3, floors: 2, style: 4, mat: 'stone', color: 1, stairs: false, door: 4 });
+      around(place, 90, (x, z) => building(x, z, { w: 1, d: 2, floors: 1 + int(2), style: 4, mat: 'stone', color: [0, 1, 2, 3][int(4)], chests: rand() < 0.5 ? 1 : 0, stairs: false }), 12);
+    } else if (place.kind === 'village') {
+      building(bx - 1, bz - 1, { w: 3, d: 3, floors: 3, style: 2, color: 6, chests: 2 });
+      around(place, 92, (x, z) => building(x, z, { w: 2 + int(2), d: 2, floors: 1 + int(2), style: rand() < 0.5 ? 2 : 0, color: color() }), 10);
+    } else if (place.kind === 'farm') {
+      building(bx - 7, bz - 6, { w: 4, d: 5, floors: 2, style: 0, color: 0, stairs: false, chests: 2, door: 4 });    // barn
+      building(bx + 4, bz - 7, { w: 4, d: 3, floors: 2, style: 0, color: 0, stairs: false, door: 3 });
+      around(place, 96, (x, z) => building(x, z, { w: 2, d: 2 + int(2), floors: 1 + int(2), style: 0, color: 6 }), 6);
+    } else if (place.kind === 'desert') {
+      building(bx - 1, bz - 1, { w: 3, d: 3, floors: 2, style: 3, mat: 'stone', color: 2, chests: 2 });
+      around(place, 86, (x, z) => building(x, z, { w: 2 + int(2), d: 2, floors: 1 + int(2), style: 3, mat: 'stone', color: [2, 0, 6][int(3)] }), 9);
+    } else if (place.kind === 'lake') {
+      around(place, 96, (x, z) => building(x, z, { w: 2, d: 2, floors: 1 + int(2), style: 2, color: 6 }), 6);
+    } else if (place.kind === 'keep') {
+      const base = KEEP.h / LEVEL;
+      building(bx - 2, bz - 2, { w: 3, d: 3, floors: 3, style: 1, mat: 'stone', color: 6, base, chests: 2 });
+      for (const [ox, oz] of [[-7, -7], [4, -7], [-7, 4], [4, 4]]) building(bx + ox, bz + oz, { w: 2, d: 2, floors: 3, style: 1, mat: 'stone', color: 6, base, chests: 1, margin: 0 });
+      // Curtain walls with gaps for gates.
+      for (let i = -5; i < 4; i++) {
+        if (i === -1 || i === 0) continue;
+        for (const [ix, iz, r] of [[bx + i, bz - 7, 0], [bx + i, bz + 6, 0], [bx - 7, bz + i, 1], [bx + 6, bz + i, 1]]) {
+          const p = { type: 'wall', ix, iz, l: base, r, mat: 'stone', house: 6, style: 1 };
+          if (!world.keys.has(pieceKey(p))) world.addPiece(p);
+        }
+      }
+    }
   }
-  for (let i = 0; i < 8; i++) house(Math.floor(rand() * 80) - 40, Math.floor(rand() * 80) - 40);
-  for (let i = 0; i < 16; i++) {
-    const x = rand() * 340 - 170, z = rand() * 340 - 170;
-    if (free(x, z, 1)) chest(x, 0, z);
-  }
+  // Lone cabins between the named places.
+  around({ x: 0, z: 0 }, 580, (x, z) => building(x, z, { w: 2, d: 2, floors: 1 + int(2), style: int(3), color: color() }), 34);
 
+  const open = (spread, r) => {
+    for (let t = 0; t < 30; t++) {
+      const x = (rand() - 0.5) * spread, z = (rand() - 0.5) * spread;
+      if (free(x, z, r) && groundHeight(x, z) > -0.1) return { x, z, y: groundHeight(x, z) };
+    }
+    return null;
+  };
+  for (let i = 0; i < 40; i++) {
+    const s = open(600, 1.5);
+    if (s) chest(s.x, s.y, s.z);
+  }
+  for (let i = 0; i < 80; i++) {
+    const s = open(620, 1.5);
+    if (s) loot(s.x, s.y + 0.05, s.z);
+  }
+  // Every hilltop is worth the climb.
+  for (const [x, z] of HILLS) if (free(x, z, 1)) chest(x, groundHeight(x, z), z);
+
+  // Jump pads only go on flat ground.
   const padRand = rng(seed ^ 0x51ed);
-  for (let i = 0; i < 60 && world.pads.length < 14; i++) {
-    const x = padRand() * 320 - 160, z = padRand() * 320 - 160;
-    if (!free(x, z, 3)) continue;
+  for (let i = 0; i < 400 && world.pads.length < 28; i++) {
+    const x = padRand() * 560 - 280, z = padRand() * 560 - 280;
+    if (!free(x, z, 3) || Math.abs(groundHeight(x, z)) > 0.05 || Math.abs(groundHeight(x + 2, z + 2)) > 0.05) continue;
     world.pads.push({ x, z });
     used.push({ x0: x - 2, x1: x + 2, z0: z - 2, z1: z + 2 });
   }
 
   let nodeId = 1;
-  const scatter = (kind, count, hp) => {
-    for (let i = 0; i < count; i++) {
-      const x = rand() * 384 - 192, z = rand() * 384 - 192, s = 0.8 + rand() * 0.5;
-      if (!free(x, z, 2)) continue;
-      if (world.chests.some((c) => Math.hypot(c.x - x, c.z - z) < 3)) continue;
-      world.addNode({ id: nodeId++, kind, x, z, s, hp });
-    }
+  const addNode = (kind, v, x, z, s, hp) => {
+    const y = groundHeight(x, z);
+    if (y < -0.1 || !free(x, z, 2)) return;
+    if (world.chests.some((c) => Math.abs(c.x - x) < 3 && Math.abs(c.z - z) < 3)) return;
+    world.addNode({ id: nodeId++, kind, v, x, y, z, s, hp });
   };
-  scatter('tree', 320, 100);
-  scatter('rock', 110, 150);
+  const treeFor = (x, z) => {
+    const b = biomeAt(x, z);
+    if (Math.max(Math.abs(x), Math.abs(z)) > HALF - 45 && b !== 'snow') return 'palm';
+    if (b === 'snow') return rand() < 0.8 ? 'snowpine' : 'pine';
+    if (b === 'desert') return rand() < 0.75 ? 'cactus' : 'palm';
+    if (b === 'autumn') return rand() < 0.75 ? 'autumn' : 'oak';
+    return rand() < 0.55 ? 'oak' : 'pine';
+  };
+  const span = HALF * 2 - 16;
+  // Forest clumps, then scattered trees.
+  for (let c = 0; c < 70; c++) {
+    const cx = (rand() - 0.5) * span, cz = (rand() - 0.5) * span;
+    for (let i = 0; i < 11; i++) {
+      const x = clamp(cx + (rand() - 0.5) * 34, -HALF + 5, HALF - 5), z = clamp(cz + (rand() - 0.5) * 34, -HALF + 5, HALF - 5);
+      addNode('tree', treeFor(x, z), x, z, 0.8 + rand() * 0.5, 100);
+    }
+  }
+  for (let i = 0; i < 520; i++) {
+    const x = (rand() - 0.5) * span, z = (rand() - 0.5) * span;
+    addNode('tree', treeFor(x, z), x, z, 0.8 + rand() * 0.5, 100);
+  }
+  for (let i = 0; i < 360; i++) {
+    const x = (rand() - 0.5) * span, z = (rand() - 0.5) * span;
+    addNode('rock', biomeAt(x, z), x, z, 0.7 + rand() * 0.7, 150);
+  }
   return world;
 }

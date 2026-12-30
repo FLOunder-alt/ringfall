@@ -1,11 +1,12 @@
 # Ringfall
 
 A small browser battle royale with building: glide in, loot chests, harvest wood and stone,
-build walls, ramps and floors, and stay inside the closing ring. Up to 16 players per match,
-with bots filling empty spots. All names, shapes and sounds are made in code.
+build walls, ramps and floors, and stay inside the closing ring. Up to 24 players per match,
+with bots filling empty spots. All names, models and sounds are original and made in code.
 
 Plain HTML, CSS and JavaScript on the front, a Cloudflare Worker with two SQLite-backed
-Durable Objects behind it. The 3D library (three.js) loads from the jsD elivr CDN.
+Durable Objects behind it. The 3D library (three.js) loads from the jsDelivr CDN. The two fonts in `public/fonts/` are under
+the SIL Open Font License.
 
 ## Put it online (free plan)
 
@@ -21,10 +22,21 @@ No database setup is needed: the Durable Objects and their tables are created on
 
     npm install
     npm run dev      # http://localhost:8787
-    npm test         # game-rule tests
 
 Glowing jump pads launch you back into a glide. Each time the ring picks a new circle
 (after the first), a red supply crate parachutes in with better loot.
+
+## What is on the island
+
+- **11 named places** across grass, snow, desert and autumn land, with hills, a lake and a keep.
+- **11 guns** in five rarities (Common to Legendary): pistol, revolver, SMG, rifle, burst rifle,
+  marksman rifle, pump and drum scatterguns, chaingun, sniper and rocket launcher. Better
+  rarity means more damage and faster reloads.
+- **5 ammo types** and 4 healing items (bandage, medkit, two shield drinks).
+- **Inventory** with 5 item slots plus the hatchet. Swap, drop and compare stats.
+- **Map and compass**, with the next safe circle marked.
+
+The **Graphics** menu has Auto, High, Medium and Low. Pick Low if the game stutters.
 
 ## Controls
 
@@ -32,7 +44,9 @@ Glowing jump pads launch you back into a glide. Each time the ring picks a new c
 | --- | --- |
 | Move / sprint / jump | WASD, Shift, Space |
 | Shoot / aim / reload | Left click, right click, R |
-| Weapons | 1–6 or wheel |
+| Choose item | 1–6 or wheel |
+| Take or swap an item / drop it | X / G |
+| Inventory / map | Tab or I / M |
 | Build | Q wall, E ramp, F floor, T material, then click |
 
 Phones and tablets get an on-screen stick and buttons.
@@ -70,5 +84,5 @@ The estimates are arithmetic, not measured on a live account.
   walk through walls.
 - There are no accounts. Anyone can play under any name, including one on the leaderboard,
   and names are not filtered for language.
-- Free-for-all only, no teams. The ground is flat. Builds do not collapse when their support
-  is destroyed. You cannot rejoin a match after disconnecting.
+- Free-for-all only, no teams. Builds do not collapse when their support is destroyed. You
+  cannot rejoin a match after disconnecting.

@@ -34,10 +34,10 @@ export function createInput(canvas, isPlaying) {
     },
   };
 
-  const KEYMAP = { KeyQ: 'wall', KeyE: 'ramp', KeyF: 'floor', KeyT: 'mat', KeyR: 'reload' };
+  const KEYMAP = { KeyQ: 'wall', KeyE: 'ramp', KeyF: 'floor', KeyT: 'mat', KeyR: 'reload', KeyG: 'drop', KeyX: 'pickup', KeyI: 'bag', Tab: 'bag', KeyM: 'map', Escape: 'close' };
   addEventListener('keydown', (e) => {
     if (!isPlaying()) return;
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
     keys.add(e.code);
     if (e.repeat) return;
     if (/^Digit[1-6]$/.test(e.code)) input.commands.push(`slot${Number(e.code.slice(5)) - 1}`);

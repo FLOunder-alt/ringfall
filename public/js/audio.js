@@ -42,6 +42,10 @@ export function play(name, distance = 0) {
   if (name === 'shot1') burst(0.25 * v, 0.12, 2600);
   else if (name === 'shot2') burst(0.45 * v, 0.28, 1400);
   else if (name === 'shot3') burst(0.45 * v, 0.45, 3200);
+  else if (name === 'light') burst(0.16 * v, 0.08, 3400);
+  else if (name === 'rocket') { burst(0.35 * v, 0.6, 900); tone(0.1 * v, 420, 110, 0.5, 'sawtooth'); }
+  else if (name === 'boom') { burst(0.7 * v, 0.8, 500); tone(0.25 * v, 110, 35, 0.6, 'sine'); }
+  else if (name === 'pickup') tone(0.07, 440, 880, 0.09, 'sine');
   else if (name === 'swing') burst(0.12 * v, 0.1, 700);
   else if (name === 'build') tone(0.12 * v, 180, 90, 0.12, 'triangle');
   else if (name === 'break') burst(0.3 * v, 0.25, 600);

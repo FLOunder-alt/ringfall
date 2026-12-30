@@ -4,7 +4,7 @@ import { Sim } from './sim.js';
 import { BOT_NAMES } from './bots.js';
 
 const TICK = 100;            // ms
-const PLAYERS = 16;          // people plus bots
+const PLAYERS = 24;          // people plus bots
 const PUBLIC_COUNTDOWN = 8;  // seconds
 const LOBBY_LIMIT = 300;     // seconds before an unstarted private lobby is closed
 const SILENT_LIMIT = 30;     // seconds without a message before a player is dropped

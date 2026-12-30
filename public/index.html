@@ -7,7 +7,10 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='12' fill='none' stroke='%23b06cff' stroke-width='5'/></svg>">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
-    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js" } }
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+    } }
   </script>
 </head>
 <body>
@@ -26,14 +29,24 @@
         <button id="create">New room</button>
       </div>
       <p id="status" role="status"></p>
+      <div class="row setting">
+        <label for="quality">Graphics</label>
+        <select id="quality">
+          <option value="auto">Auto</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low (fastest)</option>
+        </select>
+      </div>
       <details>
         <summary>How to play</summary>
         <dl>
           <dt>Move</dt><dd>WASD, Shift to sprint or dive, Space to jump</dd>
           <dt>Fight</dt><dd>Click to shoot, right-click to aim, R to reload</dd>
-          <dt>Weapons</dt><dd>Keys 1–6 or mouse wheel</dd>
+          <dt>Items</dt><dd>Keys 1–6 or wheel, X to take or swap, G to drop</dd>
+          <dt>Screens</dt><dd>Tab or I for inventory, M for the map</dd>
           <dt>Build</dt><dd>Q wall, E ramp, F floor, T wood or stone, then click</dd>
-          <dt>Loot</dt><dd>Walk into glowing chests. Hit trees and rocks with the hatchet.</dd>
+          <dt>Loot</dt><dd>Walk into chests and over items. Chop trees and rocks for materials.</dd>
           <dt>The ring</dt><dd>Stay inside the purple wall or lose health.</dd>
         </dl>
       </details>
@@ -56,32 +69,64 @@
   </section>
 
   <div id="hud" class="hidden">
+    <div id="lowHealth"></div>
     <div id="flash"></div>
+    <div id="direction"><i></i></div>
     <div id="crosshair"></div>
+    <div id="hitmark"></div>
     <div id="scope"></div>
-    <div id="top"><span id="aliveCount"></span><span id="killCount"></span><span id="ringText"></span></div>
-    <canvas id="map" width="176" height="176"></canvas>
+    <div id="top">
+      <canvas id="compass" width="560" height="40"></canvas>
+      <div><span id="aliveCount"></span><span id="killCount"></span><span id="ringText"></span></div>
+    </div>
+    <canvas id="map" width="240" height="240"></canvas>
     <ul id="feed"></ul>
+    <div id="banner"><b></b><span></span></div>
+    <div id="prompt" class="hidden"></div>
     <div id="toast"></div>
     <div id="progress" class="hidden"><i></i><span></span></div>
     <div id="vitals">
       <div class="bar shield"><i id="shBar"></i><b id="shText"></b></div>
       <div class="bar health"><i id="hpBar"></i><b id="hpText"></b></div>
     </div>
-    <div id="mats"></div>
-    <div id="hotbar"></div>
+    <div id="gear">
+      <div id="weapon"></div>
+      <div id="mats"></div>
+      <div id="hotbar"></div>
+    </div>
     <div id="pause" class="hidden">Click to take control</div>
     <button id="quit">Leave match</button>
+
+    <div id="bag" class="overlay hidden">
+      <div class="sheet">
+        <header><h2>Inventory</h2><button data-close>Close</button></header>
+        <p>Pick two slots to swap them.</p>
+        <div id="bagCards"></div>
+        <ul id="bagAmmo"></ul>
+      </div>
+    </div>
+    <div id="bigmap" class="overlay hidden">
+      <div class="sheet">
+        <header><h2>Island map</h2><button data-close>Close</button></header>
+        <canvas id="bigcanvas" width="900" height="900"></canvas>
+      </div>
+    </div>
+
     <div id="touch" class="hidden">
       <div id="stick"><i></i></div>
       <button data-hold="fire" class="big">Fire</button>
       <button data-hold="jump">Jump</button>
       <button data-tap="aim">Aim</button>
       <button data-tap="reload">Reload</button>
-      <button data-tap="wall">Wall</button>
-      <button data-tap="ramp">Ramp</button>
-      <button data-tap="floor">Floor</button>
-      <button data-tap="mat">Mat</button>
+      <button data-tap="pickup" id="take" class="hidden">Take</button>
+      <div class="buildRow">
+        <button data-tap="wall">Wall</button>
+        <button data-tap="ramp">Ramp</button>
+        <button data-tap="floor">Floor</button>
+        <button data-tap="mat">Mat</button>
+        <button data-tap="bag">Bag</button>
+        <button data-tap="map">Map</button>
+      </div>
     </div>
   </div>
 

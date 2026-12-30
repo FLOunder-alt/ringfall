@@ -1,10 +1,17 @@
 // Computer opponents. They run on the server and obey the same rules as people.
-import { stepBody, buildTarget, WEAPONS, EYE, SPRINT, RUN, SLOT_MED, SLOT_POT } from '../public/shared/world.js';
+import { stepBody, buildTarget, groundHeight, EYE, SPRINT, RUN } from '../public/shared/world.js';
+import { WEAPONS, CONSUMABLES, AMMO, isGun, makeGun } from '../public/shared/items.js';
 
 export const BOT_NAMES = [
   'Pip', 'Juniper', 'Rook', 'Biscuit', 'Marlo', 'Sable', 'Nimbus', 'Tansy',
   'Cobalt', 'Wren', 'Pickle', 'Orbit', 'Hazel', 'Fennel', 'Dash', 'Mango',
+  'Quill', 'Basil', 'Comet', 'Ziggy', 'Maple', 'Flint', 'Noodle', 'Vesper',
 ];
+
+// Which gun a bot reaches for, best first.
+const CLOSE = ['drum', 'scatter', 'smg', 'chaingun', 'burst', 'rifle', 'revolver', 'pistol', 'marksman', 'longshot', 'boomtube'];
+const MID = ['rifle', 'burst', 'chaingun', 'boomtube', 'smg', 'marksman', 'revolver', 'pistol', 'longshot', 'scatter', 'drum'];
+const FAR = ['longshot', 'marksman', 'rifle', 'burst', 'chaingun', 'revolver', 'pistol', 'boomtube', 'smg'];
 
 function brain(sim, p) {
   p.ai ||= {
@@ -24,22 +31,27 @@ function canSee(sim, a, b) {
 
 function pickGoal(sim, p) {
   const ring = sim.ring;
-  let best = null, bd = 140;
+  let best = null, bd = 160;
   for (const c of sim.world.chests) {
-    if (c.open || c.y > 1) continue;
-    if ([...sim.players.values()].some((o) => o !== p && o.alive && o.ai?.goal?.chest === c)) continue;
+    if (c.open || c.y - groundHeight(c.x, c.z) > 1) continue;
+    if (Math.abs(c.x - p.x) > bd || Math.abs(c.z - p.z) > bd) continue;
     if (Math.hypot(c.x - ring.nx, c.z - ring.nz) > Math.max(ring.nr, 30)) continue;
-    const d = Math.hypot(c.x - p.x, c.z - p.z) + sim.rand() * 25;
-    if (d < bd) { bd = d; best = c; }
+    const d = Math.hypot(c.x - p.x, c.z - p.z) + sim.rand() * 30;
+    if (d < bd && ![...sim.players.values()].some((o) => o !== p && o.alive && o.ai?.goal?.chest === c)) { bd = d; best = c; }
   }
   if (best) return { x: best.x, z: best.z, chest: best };
-  const a = sim.rand() * Math.PI * 2, d = sim.rand() * Math.min(ring.nr, 150) * 0.8;
+  // Otherwise roam, drawn toward the middle of the next circle.
+  const a = sim.rand() * Math.PI * 2, d = sim.rand() * Math.min(ring.nr, 110);
   return { x: ring.nx + Math.cos(a) * d, z: ring.nz + Math.sin(a) * d };
 }
 
-function bestGun(p, dist) {
-  const order = dist < 11 ? [2, 1, 3] : dist < 55 ? [1, 3, 2] : [3, 1];
-  return order.find((s) => p.guns[s] && p.guns[s].mag + p.guns[s].res > 0) ?? 0;
+function bestSlot(p, dist) {
+  const order = dist < 13 ? CLOSE : dist < 55 ? MID : FAR;
+  for (const k of order) {
+    const i = p.inv.findIndex((s) => s?.k === k && s.mag + p.ammo[WEAPONS[k].ammo] > 0 && !(k === 'boomtube' && dist < 14));
+    if (i >= 0) return i + 1;
+  }
+  return 0;
 }
 
 export function thinkBot(sim, p, dt) {
@@ -56,18 +68,22 @@ export function thinkBot(sim, p, dt) {
     return;
   }
 
-  // A bot that found no loot gets a basic rifle when the truce ends.
-  if (sim.time >= 24 && !ai.issued) {
+  // A bot that found no gun gets a basic one when the truce ends.
+  if (sim.time >= 30 && !ai.issued) {
     ai.issued = true;
-    if (!p.guns[1] && !p.guns[2]) p.guns[1] = { mag: 30, res: 30 };
+    const free = p.inv.indexOf(null);
+    if (!p.inv.some((s) => s && isGun(s.k)) && free >= 0) p.inv[free] = makeGun(sim.rand() < 0.6 ? 'rifle' : 'smg', 0);
   }
 
   if (sim.time >= ai.nextLook) {
     ai.nextLook = sim.time + 0.4 + sim.rand() * 0.3;
+    // Bots never run dry, so fights don't stall.
+    for (const s of p.inv) if (s && isGun(s.k) && !p.ammo[WEAPONS[s.k].ammo]) p.ammo[WEAPONS[s.k].ammo] = AMMO[WEAPONS[s.k].ammo].pack;
     // A short truce after landing, so everyone can get set up.
-    let found = null, fd = sim.time < 24 && !p.lastAttacker ? 0 : 42;
+    let found = null, fd = sim.time < 30 && !p.lastAttacker ? 0 : 48;
     for (const t of sim.players.values()) {
       if (t === p || !t.alive || t.gliding) continue;
+      if (Math.abs(t.x - p.x) > 100 || Math.abs(t.z - p.z) > 100) continue;
       let d = Math.hypot(t.x - p.x, t.z - p.z);
       if (t.id === p.lastAttacker) d *= 0.5;
       if (d < fd && canSee(sim, p, t)) { fd = d; found = t; }
@@ -84,25 +100,24 @@ export function thinkBot(sim, p, dt) {
   if (enemy) {
     const dx = enemy.x - p.x, dz = enemy.z - p.z, d = Math.hypot(dx, dz) || 1;
     p.yaw = Math.atan2(-dx, -dz);
-    const slot = bestGun(p, d);
+    const slot = bestSlot(p, d);
     if (slot !== p.slot) sim.select(p, slot);
-    const want = slot === 0 ? 2 : slot === 2 ? 6 : 18;
+    const w = slot ? WEAPONS[p.inv[slot - 1].k] : WEAPONS.hatchet;
+    const want = slot === 0 ? 2 : w.range < 50 ? 7 : 20;
     const push = d > want + 4 ? 1 : d < want - 4 ? -0.6 : 0;
     mx = (dx / d) * push - (dz / d) * ai.strafe * (slot ? 0.6 : 0.1);
     mz = (dz / d) * push + (dx / d) * ai.strafe * (slot ? 0.6 : 0.1);
     input.jump = sim.rand() < 0.02;
 
-    if (sim.time - ai.seenAt > 0.9 / ai.skill && sim.time >= p.nextFire) {
+    if (sim.time - ai.seenAt > 0.9 / ai.skill && sim.time >= p.nextFire && (slot > 0 || d < w.range)) {
       const err = (0.045 / ai.skill) * Math.max(1, d / 25);
       const dir = [
         dx + (sim.rand() - 0.5) * d * err * 2,
         enemy.y + 1.1 - (p.y + EYE) + (sim.rand() - 0.5) * d * err,
         dz + (sim.rand() - 0.5) * d * err * 2,
       ];
-      if (slot > 0 || d < WEAPONS[0].range) {
-        sim.act(p, { a: 'fire', d: dir });
-        p.nextFire += slot === 1 ? 0.4 : 0.6; // slower trigger finger than a person
-      }
+      sim.act(p, { a: 'fire', d: dir });
+      p.nextFire += w.rate < 0.3 ? 0.3 : 0.55; // slower trigger finger than a person
     }
     // Throw up cover when shot at.
     if (p.hp + p.shield < 85 && sim.time >= ai.wallAt && p.lastAttacker === enemy.id && d > 8) {
@@ -111,11 +126,17 @@ export function thinkBot(sim, p, dt) {
       if (sim.rand() < 0.5 * ai.skill) sim.act(p, { a: 'build', ...buildTarget('wall', p.x, p.y, p.z, p.yaw, 0, mat) });
     }
   } else {
-    if (!p.using && p.med > 0 && p.hp < 60) { sim.select(p, SLOT_MED); sim.use(p); }
-    else if (!p.using && p.pot > 0 && p.shield < 50) { sim.select(p, SLOT_POT); sim.use(p); }
-    const g = p.guns[p.slot];
-    if (g && g.mag < WEAPONS[p.slot].mag) sim.reload(p);
-
+    if (!p.using) {
+      const i = p.inv.findIndex((s) => {
+        const c = s && CONSUMABLES[s.k];
+        return c && (c.hp ? p.hp < c.cap - 20 : p.shield < c.cap - 10);
+      });
+      if (i >= 0) { sim.select(p, i + 1); sim.use(p); }
+      else {
+        const g = sim.held(p);
+        if (g && isGun(g.k) && g.mag < WEAPONS[g.k].mag) sim.reload(p);
+      }
+    }
     if (outside && (!ai.goal || ai.goal.chest)) ai.goal = { x: ring.nx, z: ring.nz };
     if (!ai.goal || ai.goal.chest?.open || Math.hypot(ai.goal.x - p.x, ai.goal.z - p.z) < 1.5) ai.goal = pickGoal(sim, p);
     const dx = ai.goal.x - p.x, dz = ai.goal.z - p.z, d = Math.hypot(dx, dz) || 1;
